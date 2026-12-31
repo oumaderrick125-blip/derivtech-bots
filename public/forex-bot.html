@@ -1,0 +1,41 @@
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Deriv Forex Bot</title><style>body{font-family:Arial;background:#0f1115;color:#fff;margin:0;padding:14px}.card{background:#171c26;padding:16px;border-radius:16px;margin-bottom:12px}input{width:100%;padding:13px;margin:6px 0 12px;border-radius:10px;border:1px solid #333;background:#0f1115;color:#fff;box-sizing:border-box}button{width:100%;padding:15px;border:0;border-radius:12px;background:#2ecc71;font-weight:bold}.stop{background:#ff444f;color:#fff}.row{display:flex;justify-content:space-between;margin:8px 0}#log{font-size:14px;max-height:260px;overflow:auto}</style></head><body>
+<div class="card"><h2>🤖 Deriv Forex Auto Bot</h2><p>Use DEMO token first. Never share your token.</p>
+<label>Deriv API Token</label><input id="token" type="password" placeholder="Paste demo token">
+<label>Stake $</label><input id="stake" type="number" value="10">
+<label>Multiplier</label><input id="mult" type="number" value="100">
+<label>Take Profit per trade $</label><input id="tp" type="number" value="5">
+<label>Stop Loss per trade $</label><input id="sl" type="number" value="3">
+<label>Session Take Profit $</label><input id="stp" type="number" value="20">
+<label>Session Stop Loss $</label><input id="ssl" type="number" value="15">
+<div class="row"><span>Status</span><b id="status">Stopped</b></div>
+<div class="row"><span>Balance</span><b id="bal">-</b></div>
+<div class="row"><span>Session P/L</span><b id="pl">$0.00</b></div>
+<div class="row"><span>Open Trade</span><b id="open">None</b></div>
+<button id="btn" onclick="toggle()">▶ START BOT</button></div>
+<div class="card"><h3>Scanning</h3><p>EUR/USD, GBP/USD, USD/JPY, AUD/USD, USD/CHF, USD/CAD, NZD/USD, EUR/GBP, Gold, Volatility 75/100</p><div id="log"></div></div>
+<script>
+const $=id=>document.getElementById(id);
+const SYMBOLS=["frxEURUSD","frxGBPUSD","frxUSDJPY","frxAUDUSD","frxUSDCHF","frxUSDCAD","frxNZDUSD","frxEURGBP","frxXAUUSD","R_75","R_100"];
+let ws,on=false,openId=null,startBal=null,curBal=0,data={};
+SYMBOLS.forEach(s=>data[s]={n:0,fast:null,slow:null,prev:0});
+function log(m){$("log").innerHTML="<p>"+new Date().toLocaleTimeString()+" "+m+"</p>"+$("log").innerHTML}
+function ema(p,x,n){let k=2/(n+1);return p==null?x:x*k+p*(1-k)}
+function toggle(){on?stop():start()}
+function start(){
+if(!$("token").value){alert("Paste Deriv demo API token");return}
+if(+$("sl").value>=+$("stake").value){alert("Stop Loss must be less than stake");return}
+ws=new WebSocket("wss://ws.derivws.com/websockets/v3?app_id=1089");
+ws.onopen=()=>ws.send(JSON.stringify({authorize:$("token").value}));
+ws.onmessage=e=>{let d=JSON.parse(e.data);
+if(d.error){log("❌ "+d.error.message);if(openId=="pending"){openId=null;$("open").innerText="None"}return}
+if(d.msg_type=="authorize"){on=true;curBal=d.authorize.balance;startBal=curBal;$("bal").innerText="$"+curBal.toFixed(2);$("status").innerText="Scanning";$("btn").innerText="■ STOP BOT";$("btn").className="stop";log("✅ Connected "+d.authorize.loginid);ws.send(JSON.stringify({balance:1,subscribe:1}));SYMBOLS.forEach(s=>ws.send(JSON.stringify({ticks:s,subscribe:1})))}
+if(d.msg_type=="balance"){curBal=d.balance.balance;$("bal").innerText="$"+curBal.toFixed(2);let pl=curBal-startBal;$("pl").innerText="$"+pl.toFixed(2);if(on&&pl>=+$("stp").value){log("🎯 Session TP reached");stop()}if(on&&pl<=-+$("ssl").value){log("🛑 Session SL reached");stop()}}
+if(d.msg_type=="tick"&&on&&!openId)signal(d.tick.symbol,d.tick.quote);
+if(d.msg_type=="proposal"&&on)ws.send(JSON.stringify({buy:d.proposal.id,price:d.proposal.ask_price}));
+if(d.msg_type=="buy"){openId=d.buy.contract_id;$("open").innerText=openId;log("✅ Trade opened "+openId);ws.send(JSON.stringify({proposal_open_contract:1,contract_id:openId,subscribe:1}))}
+if(d.msg_type=="proposal_open_contract"&&d.proposal_open_contract.is_sold){log("🏁 Closed P/L $"+(+d.proposal_open_contract.profit).toFixed(2));openId=null;$("open").innerText="None"}
+}}
+function signal(sym,price){let x=data[sym];x.n++;x.fast=ema(x.fast,price,9);x.slow=ema(x.slow,price,21);if(x.n<25)return;let diff=x.fast-x.slow;if(x.prev<=0&&diff>0)trade(sym,"MULTUP");else if(x.prev>=0&&diff<0)trade(sym,"MULTDOWN");x.prev=diff}
+function trade(sym,type){if(openId)return;openId="pending";$("open").innerText=sym+" "+type;log("📈 "+sym+" "+(type=="MULTUP"?"BUY":"SELL"));ws.send(JSON.stringify({proposal:1,amount:+$("stake").value,basis:"stake",contract_type:type,currency:"USD",symbol:sym,multiplier:+$("mult").value,limit_order:{take_profit:+$("tp").value,stop_loss:+$("sl").value}}));setTimeout(()=>{if(openId=="pending"){openId=null;$("open").innerText="None"}},8000)}
+function stop(){on=false;$("status").innerText="Stopped";$("btn").innerText="▶ START BOT";$("btn").className="";if(ws)ws.close();log("Stopped")}
+</script></body></html>
