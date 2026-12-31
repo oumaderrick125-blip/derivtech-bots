@@ -1,0 +1,54 @@
+<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bot v5</title><style>body{font-family:Arial;background:#111;color:#fff;padding:14px}.card{background:#1c2230;padding:16px;border-radius:16px;margin-bottom:12px}input{width:100%;padding:13px;margin:6px 0 12px;border-radius:10px;border:1px solid #444;background:#111;color:#fff;box-sizing:border-box}button{width:100%;padding:16px;border:0;border-radius:12px;background:#2ecc71;font-weight:bold;font-size:17px}.row{display:flex;justify-content:space-between;margin:8px 0}</style></head><body>
+<div class="card"><h2>Deriv Forex Bot v5</h2><p>DEMO account auto-selected</p>
+<label>App ID</label><input id="appid" value="35oqCEPK9q0BXPX5WCzzE">
+<label>PAT Token (pat_...)</label><input id="token" type="password">
+<label>Stake $</label><input id="stake" type="number" value="10">
+<label>Multiplier</label><input id="mult" type="number" value="100">
+<label>Take Profit $</label><input id="tp" type="number" value="5">
+<label>Stop Loss $</label><input id="sl" type="number" value="3">
+<div class="row"><span>Status</span><b id="status">Stopped</b></div>
+<div class="row"><span>Account</span><b id="acct">-</b></div>
+<div class="row"><span>Balance</span><b id="bal">-</b></div>
+<div class="row"><span>Open</span><b id="open">None</b></div>
+<button id="btn">START BOT</button></div>
+<div class="card"><h3>Log</h3><div id="log"></div></div>
+<script>
+var S=["frxEURUSD","frxGBPUSD","frxUSDJPY","frxAUDUSD","frxUSDCHF","frxUSDCAD","frxNZDUSD","frxEURGBP","frxXAUUSD","R_75","R_100"],ws,on=false,openId=null,data={};
+S.forEach(function(s){data[s]={n:0,f:null,sl:null,p:0}});
+function e(i){return document.getElementById(i)}
+function log(m){e("log").innerHTML="<p>"+m+"</p>"+e("log").innerHTML}
+function ema(p,x,n){var k=2/(n+1);return p==null?x:x*k+p*(1-k)}
+e("btn").onclick=async function(){
+if(on){on=false;if(ws)ws.close();e("status").innerText="Stopped";e("btn").innerText="START BOT";return}
+var t=e("token").value.trim(),app=e("appid").value.trim();
+if(!t){alert("Paste pat_ token");return}
+e("status").innerText="Connecting";log("Getting accounts...");
+try{
+var h={"Authorization":"Bearer "+t,"Deriv-App-ID":app};
+var r=await fetch("https://api.derivws.com/trading/v1/options/accounts",{headers:h});
+var j=await r.json();
+var list=j.data||j.accounts||[];
+var demo=list.find(function(a){return a.account_type=="demo"||String(a.account_id||a.id).indexOf("DOT")==0})||list[0];
+if(!demo){log("ERROR: "+JSON.stringify(j).slice(0,200));return}
+var acct=demo.account_id||demo.id;e("acct").innerText=acct;log("Using DEMO "+acct);
+var r2=await fetch("https://api.derivws.com/trading/v1/options/accounts/"+acct+"/otp",{method:"POST",headers:h});
+var j2=await r2.json();
+var url=(j2.data&&j2.data.url)||j2.url;
+if(!url){log("ERROR: "+JSON.stringify(j2).slice(0,200));return}
+ws=new WebSocket(url);
+ws.onopen=function(){on=true;e("status").innerText="Scanning";e("btn").innerText="STOP BOT";log("Connected, scanning...");ws.send(JSON.stringify({balance:1,subscribe:1}));S.forEach(function(s){ws.send(JSON.stringify({ticks:s,subscribe:1}))})};
+ws.onerror=function(){log("ERROR: websocket failed")};
+ws.onclose=function(){log("Connection closed");on=false;e("status").innerText="Stopped";e("btn").innerText="START BOT"};
+ws.onmessage=function(ev){var d=JSON.parse(ev.data);
+if(d.error){log("ERROR: "+d.error.message);if(openId=="pending")openId=null;return}
+if(d.msg_type=="balance")e("bal").innerText="$"+d.balance.balance;
+if(d.msg_type=="tick"&&on&&!openId){var x=data[d.tick.symbol];if(!x)return;x.n++;x.f=ema(x.f,d.tick.quote,9);x.sl=ema(x.sl,d.tick.quote,21);if(x.n>25){var diff=x.f-x.sl;if(x.p<=0&&diff>0)trade(d.tick.symbol,"MULTUP");else if(x.p>=0&&diff<0)trade(d.tick.symbol,"MULTDOWN");x.p=diff}}
+if(d.msg_type=="proposal")ws.send(JSON.stringify({buy:d.proposal.id,price:d.proposal.ask_price}));
+if(d.msg_type=="buy"){openId=d.buy.contract_id;e("open").innerText=openId;log("Trade opened "+openId);ws.send(JSON.stringify({proposal_open_contract:1,contract_id:openId,subscribe:1}))}
+if(d.msg_type=="proposal_open_contract"&&d.proposal_open_contract.is_sold){log("Closed profit $"+d.proposal_open_contract.profit);openId=null;e("open").innerText="None"}
+};
+}catch(err){log("ERROR: "+err.message)}
+};
+function trade(sym,type){openId="pending";log(sym+" "+type);ws.send(JSON.stringify({proposal:1,amount:+e("stake").value,basis:"stake",contract_type:type,currency:"USD",underlying_symbol:sym,multiplier:+e("mult").value,limit_order:{take_profit:+e("tp").value,stop_loss:+e("sl").value}}));setTimeout(function(){if(openId=="pending")openId=null},8000)}
+log("Bot v5 ready");
+</script></body></html>
